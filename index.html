@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-PT"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>J.A.R.V.I.S.</title>
+<!--app--><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" sizes="180x180" href="logo-180.png"><link rel="icon" type="image/png" sizes="192x192" href="logo-192.png">
+<meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#0b0b0e"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="J.A.R.V.I.S."><!--/app-->
+<style>
+html { background: #0b0b0e; color-scheme: dark; } body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: #f5f5f7; background: radial-gradient(circle at 50% 25%, #2b2450, transparent 60%); }
+main { width: min(340px, calc(100vw - 48px)); text-align: center; } img { width: 104px; height: 104px; border-radius: 26px; }
+h1 { font-size: 22px; letter-spacing: .26em; margin: 22px 0 4px; padding-left: .26em; } p { margin: 0 0 24px; color: #b4b4bd; font-size: 15px; }
+form { display: grid; gap: 12px; } input, button { font: inherit; border-radius: 999px; padding: 13px 20px; border: 1px solid rgba(255,255,255,.16); box-sizing: border-box; width: 100%; }
+input { background: rgba(255,255,255,.07); color: inherit; text-align: center; } input:focus-visible, button:focus-visible { outline: 2px solid #a78bfa; outline-offset: 2px; }
+button { background: #f5f5f7; color: #111; font-weight: 600; cursor: pointer; } button:disabled { opacity: .55; } #erro { min-height: 24px; margin: 14px 0 0; color: #ffb4a8; } .mos { font-size: 14px; color: #b4b4bd; display: flex; gap: 8px; justify-content: center; align-items: center; min-height: 32px; } .mos input { width: auto; }
+[hidden] { display: none !important; }
+</style></head><body><main><img src="logo-192.png" alt=""><h1>J.A.R.V.I.S.</h1><p id="est">A abrir…</p>
+<form id="f" hidden><input type="text" name="username" value="stephan" autocomplete="username" hidden><input id="pp" type="password" inputmode="numeric" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Palavra-passe" placeholder="Palavra-passe" required><label class="mos"><input type="checkbox" id="mos"> Mostrar o que escrevo</label><button id="b">Entrar</button></form><p id="erro" role="alert"></p></main>
+<script>
+(() => {   // o painel vem encriptado (AES-GCM); a chave só existe neste aparelho, depois de escrita a palavra-passe
+  const $ = i => document.getElementById(i), un = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const bd = (modo, fn) => new Promise((ok, no) => { const r = indexedDB.open('jarvis', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onerror = () => no(r.error);
+    r.onsuccess = () => { const t = r.result.transaction('k', modo), q = fn(t.objectStore('k')); t.oncomplete = () => { r.result.close(); ok(q.result); }; t.onerror = () => no(t.error); }; });
+  const ler = async () => { const r = await fetch('dados.json', { cache: 'no-cache' }); if (!r.ok) throw Error('rede'); return r.json(); };
+  const abrir = async (d, k) => new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: un(d.iv) }, k, un(d.ct)));
+  function mostrar(html, d) {
+    window.JARVIS_SITE = true;
+    const ver = () => { if (document.hidden) return; ler().then(n => { if (n.iv !== d.iv) dispatchEvent(new Event('jarvis-novo')); }).catch(() => {}); };
+    const app = document.head.innerHTML.match(/<!--app-->([\s\S]*?)<!--\/app-->/)[1];   // o painel substitui a página: leva o ícone e o nome da app
+    document.open(); document.write(html.replace(/<head[^>]*>/i, m => m + app)); document.close();
+    setInterval(ver, 5 * 60e3); document.addEventListener('visibilitychange', ver);
+  }
+  function pedir(msg) { $('est').textContent = 'Escreve a palavra-passe para entrar.'; $('f').hidden = false; $('erro').textContent = msg || ''; $('pp').focus(); }
+  (async () => {
+    let d; try { d = await ler(); } catch { $('est').textContent = 'Sem ligação ao painel. Tenta outra vez daqui a pouco.'; return; }
+    try { const g = await bd('readonly', s => s.get('chave')); if (g && g.sal === d.sal) return mostrar(await abrir(d, g.k), d); } catch {}
+    pedir(crypto.subtle ? '' : 'Este navegador não consegue abrir o painel. Usa o Safari ou o Chrome, com https no endereço.');
+    $('mos').onchange = e => $('pp').type = e.target.checked ? 'text' : 'password';
+    $('f').onsubmit = async e => {
+      e.preventDefault(); $('b').disabled = true; $('erro').textContent = '';
+      try {
+        const base = await crypto.subtle.importKey('raw', new TextEncoder().encode($('pp').value.toLowerCase().replace(/[^a-z0-9]/g, '')), 'PBKDF2', false, ['deriveKey']);
+        const k = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: un(d.sal), iterations: d.voltas }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        let html; try { html = await abrir(d, k); } catch { d = await ler(); throw Error('errada'); }
+        try { await bd('readwrite', s => s.put({ sal: d.sal, k }, 'chave')); } catch {}
+        mostrar(html, d);
+      } catch (err) {   // só diz "errada" quando é mesmo a palavra-passe
+        if (!$('b')) return; $('b').disabled = false; const n = $('pp').value.replace(/[^a-z0-9]/gi, '').length;
+        pedir(err.message === 'errada' ? `Palavra-passe errada. Escreveste ${n} dos 16 números.` : `Não consegui abrir (${err.name || 'erro'}). Tenta outra vez.`); $('pp').select();
+      }
+    };
+  })();
+})();
+</script></body></html>
